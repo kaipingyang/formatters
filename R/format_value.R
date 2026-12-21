@@ -168,6 +168,21 @@ sprintf_format <- function(format) {
 #' @export
 valid_round_type <- c("iec", "iec_mod", "sas")
 
+# Same result as `match.arg(round_type)` in the functions below, without its per-call overhead
+# (they run once or more per table cell). Anything other than the default vector or one exact
+# choice goes to `match.arg()`, so partial matching and errors are unchanged.
+.match_round_type <- function(round_type) {
+  if (is.character(round_type) && length(round_type) == 1L) {
+    i <- match(round_type, valid_round_type)
+    if (!is.na(i)) {
+      return(valid_round_type[i])
+    }
+  } else if (identical(round_type, valid_round_type)) {
+    return(valid_round_type[1L])
+  }
+  match.arg(round_type, valid_round_type)
+}
+
 #' Round and prepare a value for display
 #'
 #' This function is used within [format_value()] to prepare numeric values within
@@ -230,7 +245,7 @@ valid_round_type <- c("iec", "iec_mod", "sas")
 #' @export
 #' @aliases rounding
 round_fmt <- function(x, digits, na_str = "NA", round_type = valid_round_type) {
-  round_type <- match.arg(round_type)
+  round_type <- .match_round_type(round_type)
   if (!is.na(digits) && digits < 0) {
     stop("round_fmt currently does not support non-missing values of digits < 0")
   }
@@ -282,7 +297,7 @@ round_iec_mod <- function(x,
 
 
 val_pct_helper <- function(x, dig1, dig2, na_str, pct = TRUE, round_type = valid_round_type) {
-  round_type <- match.arg(round_type)
+  round_type <- .match_round_type(round_type)
   if (pct) {
     x[2] <- x[2] * 100
   }
@@ -298,7 +313,7 @@ val_pct_helper <- function(x, dig1, dig2, na_str, pct = TRUE, round_type = valid
 }
 
 sep_2d_helper <- function(x, dig1, dig2, sep, na_str, wrap = NULL, round_type = valid_round_type) {
-  round_type <- match.arg(round_type)
+  round_type <- .match_round_type(round_type)
   ret <- paste(mapply(round_fmt, x = x, digits = c(dig1, dig2), na_str = na_str, round_type = round_type),
     collapse = sep
   )
@@ -349,8 +364,8 @@ format_value <- function(x, format = NULL, output = c("ascii", "html"), na_str =
     return("")
   }
 
-  output <- match.arg(output)
-  round_type <- match.arg(round_type)
+  output <- if (identical(output, "ascii") || identical(output, c("ascii", "html"))) "ascii" else match.arg(output)
+  round_type <- .match_round_type(round_type)
 
   # Checks for NAs in the input
   if (length(na_str) == 0) {
