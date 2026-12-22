@@ -57,21 +57,7 @@ mform_handle_newlines <- function(matform) {
   # because we don't care about wrapping here we're counting lines
   # TODO probably better if we had a nlines_nowrap fun to be more explicit
 
-  row_nlines <- apply( # tells how many nlines for each row
-    strmat,
-    1,
-    function(x) {
-      max(
-        vapply(x,
-          nlines,
-          colwidths = NULL,
-          max_width = NULL,
-          fontspec = NULL, 1L
-        ),
-        1L
-      )
-    }
-  )
+  row_nlines <- .row_nlines_nowrap(strmat) # tells how many nlines for each row
 
   # Correction for the case where there are more lines for topleft material than for cols
   if (has_topleft && (sum(row_nlines[hdr_inds]) < tl_how_many_nl)) {
@@ -141,6 +127,38 @@ mform_handle_newlines <- function(matform) {
 
   # xxx \n in page titles are not working atm (I think)
   matform
+}
+
+## number of lines of each row of a matrix, i.e. the largest number of lines of its cells
+## (without wrapping) or 1. Only cells containing a newline can have more than one line.
+.row_nlines_nowrap <- function(strmat) {
+  cell_nlines <- function(x) {
+    max(
+      vapply(x,
+        nlines,
+        colwidths = NULL,
+        max_width = NULL,
+        fontspec = NULL, 1L
+      ),
+      1L
+    )
+  }
+  if (!is.character(strmat) || NROW(strmat) == 0L) {
+    return(apply(strmat, 1, cell_nlines))
+  }
+  row_nlines <- rep(1L, nrow(strmat))
+  names(row_nlines) <- rownames(strmat)
+  nl_rows <- .rows_with_nl(strmat)
+  if (length(nl_rows) > 0L) {
+    row_nlines[nl_rows] <- apply(strmat[nl_rows, , drop = FALSE], 1, cell_nlines)
+  }
+  row_nlines
+}
+
+## indices of the rows of a character matrix with a newline in any cell
+.rows_with_nl <- function(mat) {
+  nl_cells <- which(grepl("\n", mat, fixed = TRUE))
+  unique((nl_cells - 1L) %% nrow(mat) + 1L)
 }
 
 .quick_handle_nl <- function(str_v) {
@@ -691,34 +709,64 @@ update_mf_rinfo_extents <- function(mform) {
   }
   lgrp <- mf_lgrouping(mform) - mf_nrheader(mform)
   lgrp <- lgrp[lgrp > 0]
-  rf_nlines <- vapply(seq_len(max(lgrp)), function(ii) {
-    refdfii <- refdf_rows[refdf_rows$row == ii, ]
-    refdfii <- refdfii[!duplicated(refdfii$symbol), ]
-    if (NROW(refdfii) == 0L) {
-      return(0L)
-    }
-    sum(refdfii$nlines)
-  }, 1L)
+  rf_nlines <- .row_ref_nlines(refdf_rows, max(lgrp))
 
-  raw_self_exts <- vapply(split(lgrp, lgrp), length, 0L)
+  ## same as vapply(split(lgrp, lgrp), length, 0L): counts named by the sorted unique values
+  lgrp_vals <- sort(unique(lgrp))
+  raw_self_exts <- tabulate(match(lgrp, lgrp_vals), nbins = length(lgrp_vals))
+  names(raw_self_exts) <- as.character(lgrp_vals)
   stopifnot(length(raw_self_exts) == length(rf_nlines))
   new_exts <- raw_self_exts + rf_nlines
 
-  mapdf <- data.frame(
-    row_num = as.integer(names(new_exts)),
-    raw_extent = raw_self_exts
-  )
-  stopifnot(all(mapdf$row_num == rinfo$abs_rownumber))
+  row_num <- as.integer(names(new_exts))
+  stopifnot(all(row_num == rinfo$abs_rownumber))
 
-  new_par_exts <- vapply(rinfo$reprint_inds, function(idx) {
-    sum(0L, mapdf$raw_extent[mapdf$row_num %in% idx])
-  }, 1L)
+  new_par_exts <- .sum_reprint_extents(rinfo$reprint_inds, row_num, raw_self_exts)
 
   rinfo$self_extent <- new_exts
   rinfo$par_extent <- new_par_exts
   rinfo$nreflines <- rf_nlines
   mf_rinfo(mform) <- rinfo
   mform
+}
+
+## number of lines taken by the (deduplicated by symbol) referential footnotes of each of the
+## rows 1, ..., nrows; rows outside that range are ignored
+.row_ref_nlines <- function(refdf_rows, nrows) {
+  rf_nlines <- integer(nrows)
+  if (NROW(refdf_rows) == 0L) {
+    return(rf_nlines)
+  }
+  refdf_rows <- refdf_rows[refdf_rows$row %in% seq_len(nrows), ]
+  refdf_rows <- refdf_rows[!duplicated(refdf_rows[, c("row", "symbol")]), ]
+  if (NROW(refdf_rows) > 0L) {
+    row_sums <- vapply(split(refdf_rows$nlines, refdf_rows$row), sum, 1L)
+    rf_nlines[as.integer(names(row_sums))] <- row_sums
+  }
+  rf_nlines
+}
+
+## for each element idx of reprint_inds, the sum of raw_extents over the rows whose row_num
+## is in idx (each row counted once). One match() over all the indices instead of a
+## `row_num %in% idx` over all rows for every row.
+.sum_reprint_extents <- function(reprint_inds, row_num, raw_extents) {
+  ret <- integer(length(reprint_inds))
+  lens <- lengths(reprint_inds)
+  if (sum(lens) == 0L) {
+    return(ret)
+  }
+  pos <- match(unlist(reprint_inds, use.names = FALSE), row_num)
+  grp <- rep.int(seq_along(reprint_inds), lens)
+  keep <- !is.na(pos)
+  pos <- pos[keep]
+  grp <- grp[keep]
+  keep <- !duplicated((grp - 1) * as.numeric(length(row_num)) + pos)
+  if (any(keep)) {
+    grp_sums <- vapply(split(unname(raw_extents)[pos[keep]], grp[keep]), sum, 1L)
+    ret[as.integer(names(grp_sums))] <- grp_sums
+  }
+  names(ret) <- names(reprint_inds)
+  ret
 }
 
 update_mf_ref_nlines <- function(mform, max_width) {

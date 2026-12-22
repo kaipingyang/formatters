@@ -1306,6 +1306,28 @@ safe_strsplit <- function(x, split, ...) {
 
 expand_mat_rows <- function(mat, row_nlines = apply(mat, 1, nlines), expfun = pad_vec_to_len, ...) {
   rinds <- seq_len(nrow(mat))
+  ## a row that stays one line and has no newline is returned as it is by both expfuns
+  ## used here, so only the other rows are expanded one by one
+  plain_expfun <- identical(expfun, rep_vec_to_len) || (identical(expfun, pad_vec_to_len) && is.character(mat))
+  if (length(rinds) > 0L && NCOL(mat) > 0L && is.atomic(mat) && plain_expfun) {
+    keep <- row_nlines == 1
+    if (is.character(mat)) {
+      keep[.rows_with_nl(mat)] <- FALSE
+    }
+    keep <- which(keep)
+    if (length(keep) > 0L) {
+      exp_inds <- rinds[-keep]
+      exprows <- lapply(exp_inds, .expand_mat_rows_inner,
+        mat = mat,
+        row_nlines = row_nlines,
+        expfun = expfun,
+        ...
+      )
+      allrows <- do.call(rbind, c(list(unname(mat[keep, , drop = FALSE])), exprows))
+      row_order <- order(rep.int(c(keep, exp_inds), c(rep.int(1L, length(keep)), row_nlines[exp_inds])))
+      return(allrows[row_order, , drop = FALSE])
+    }
+  }
   exprows <- lapply(rinds, .expand_mat_rows_inner,
     mat = mat,
     row_nlines = row_nlines,
